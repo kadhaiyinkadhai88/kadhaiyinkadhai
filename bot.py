@@ -27,7 +27,7 @@ def start_health_server():
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
 
-def list_gemini_models() -> list[str]:
+def list_gemini_models():
     url = f"https://generativelanguage.googleapis.com/v1beta/models?key={GEMINI_API_KEY}"
     res = requests.get(url, timeout=20)
     res.raise_for_status()
@@ -41,7 +41,7 @@ def list_gemini_models() -> list[str]:
     return models
 
 
-def generate_tamil_draft(topic: str) -> str:
+def generate_tamil_draft(topic):
     prompt = (
         "You are a script assistant for Kadhaiyin Kadhai (casual Tamil, no robotic tone). "
         "Start narration immediately with a strong hook without a pause. "
@@ -51,10 +51,7 @@ def generate_tamil_draft(topic: str) -> str:
     payload = {"contents": [{"parts": [{"text": prompt}]}]}
 
     available = list_gemini_models()
-    preferred = [
-        m for m in available
-        if any(k in m for k in ("2.5-flash", "2.0-flash", "flash"))
-    ]
+    preferred = [m for m in available if "flash" in m]
     candidates = preferred + [m for m in available if m not in preferred]
 
     last_err = None
@@ -77,8 +74,32 @@ def generate_tamil_draft(topic: str) -> str:
 def handle_start(message):
     bot.reply_to(
         message,
-        "Kadhai AI ready! Usage:\n/draft <unga topic>\n\nExample:\n/draft Rameswaram floating stones science",
+        "Kadhai AI ready! Usage:\n/draft <unga topic>",
     )
 
 
 @bot.message_handler(commands=["draft"])
+def handle_draft(message):
+    topic = message.text.replace("/draft", "", 1).strip()
+    if not topic:
+        bot.reply_to(message, "Usage: /draft <unga topic>")
+        return
+    bot.send_chat_action(message.chat.id, "typing")
+    try:
+        out = generate_tamil_draft(topic)
+        bot.reply_to(message, out[:4000])
+    except Exception as e:
+        bot.reply_to(message, f"Error: {e}")
+
+
+if __name__ == "__main__":
+    start_health_server()
+    bot.remove_webhook()
+    while True:
+        try:
+            bot.infinity_polling(skip_pending=True, timeout=20, long_polling_timeout=20)
+        except Exception as e:
+            if "409" in str(e):
+                time.sleep(15)
+            else:
+                time.sleep(5)
