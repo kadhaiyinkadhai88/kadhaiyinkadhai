@@ -81,4 +81,4 @@ def handle_start(message):
     )
 
 
-@bot.message_handler(commands=["
+@bot.message_handler(commands=["draft"])
