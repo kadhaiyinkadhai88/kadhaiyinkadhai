@@ -1,11 +1,12 @@
 import os
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import requests
 import telebot
 
 BOT_TOKEN = os.environ["BOT_TOKEN"]
-GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
+GEMINI_API_KEY = os.environ["GEMINI_API_KEY"].strip()
 
 bot = telebot.TeleBot(BOT_TOKEN)
 
@@ -26,17 +27,38 @@ def start_health_server():
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
 
+def list_gemini_models() -> list[str]:
+    url = f"https://generativelanguage.googleapis.com/v1beta/models?key={GEMINI_API_KEY}"
+    res = requests.get(url, timeout=20)
+    res.raise_for_status()
+    models = []
+    for m in res.json().get("models", []):
+        methods = m.get("supportedGenerationMethods", [])
+        if "generateContent" in methods:
+            name = m.get("name", "").replace("models/", "", 1)
+            if name:
+                models.append(name)
+    return models
+
+
 def generate_tamil_draft(topic: str) -> str:
-    models = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"]
     prompt = (
         "You are a script assistant for Kadhaiyin Kadhai (casual Tamil, no robotic tone). "
-        "Start narration immediately with a strong hook. "
+        "Start narration immediately with a strong hook without a pause. "
         f"Topic: {topic}\n"
         "Return:\n1) 1-line Hook\n2) 45-60s Tamil Script\n3) 3 Title ideas\n4) Fact-check note"
     )
     payload = {"contents": [{"parts": [{"text": prompt}]}]}
+
+    available = list_gemini_models()
+    preferred = [
+        m for m in available
+        if any(k in m for k in ("2.5-flash", "2.0-flash", "flash"))
+    ]
+    candidates = preferred + [m for m in available if m not in preferred]
+
     last_err = None
-    for model in models:
+    for model in candidates[:6]:
         url = (
             "https://generativelanguage.googleapis.com/v1beta/models/"
             f"{model}:generateContent?key={GEMINI_API_KEY}"
@@ -48,7 +70,7 @@ def generate_tamil_draft(topic: str) -> str:
         res.raise_for_status()
         data = res.json()
         return data["candidates"][0]["content"]["parts"][0]["text"]
-    raise RuntimeError(f"No supported Gemini model found ({last_err})")
+    raise RuntimeError(f"No working model from ListModels ({last_err})")
 
 
 @bot.message_handler(commands=["start"])
@@ -59,20 +81,4 @@ def handle_start(message):
     )
 
 
-@bot.message_handler(commands=["draft"])
-def handle_draft(message):
-    topic = message.text.replace("/draft", "", 1).strip()
-    if not topic:
-        bot.reply_to(message, "Usage: /draft <unga topic>")
-        return
-    bot.send_chat_action(message.chat.id, "typing")
-    try:
-        out = generate_tamil_draft(topic)
-        bot.reply_to(message, out[:4000])
-    except Exception as e:
-        bot.reply_to(message, f"Error: {e}")
-
-
-if __name__ == "__main__":
-    start_health_server()
-    bot.infinity_polling(skip_pending=True)
+@bot.message_handler(commands=["
